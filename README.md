@@ -2,7 +2,7 @@
 
 One-Click-Installer für [Kanboard](https://github.com/kanboard/kanboard) (`kanboard/kanboard`, MIT-Lizenz): ein schlankes, selbstgehostetes Kanban-Board mit PHP, nginx und SQLite – als unprivilegierter LXC-Container auf Proxmox VE.
 
-Repo: `HatchetMan111/KanBoardServer` · Installer v1.0.0 · Upstream-Release-Tarball `kanboard/kanboard` (enthält `vendor/`)
+Repo: `HatchetMan111/KanBoardServer` · Installer v1.0.1 · Upstream-Release-Tarball `kanboard/kanboard` (enthält `vendor/`)
 
 Kein Docker, kein Composer-Build: Der Installer lädt das offizielle GitHub-Release-Tarball, entpackt es nach `/var/www/kanboard` und richtet nginx + PHP-FPM ein. SQLite-Datenbank, Uploads und `config.php` liegen persistent unter `/var/lib/kanboard/data` und überleben Updates.
 

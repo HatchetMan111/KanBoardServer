@@ -563,6 +563,12 @@ run_installer_stdin() {
         bash "$SCRIPT" "$@" > "$CUR_DIR/out.log" 2>&1 )
     echo $?
 }
+run_installer_bash_c() { # ECHTES bash -c-Muster: erste Option wird als $0 geliefert
+    ( unshare -rm env -i PATH="$HOSTBIN:/usr/sbin:/usr/bin:/sbin:/bin" \
+        HARNESS_STATE="$HS" HOME=/root TERM=dumb LANG=C.UTF-8 \
+        bash -c "$(cat "$SCRIPT")" "$@" > "$CUR_DIR/out.log" 2>&1 )
+    echo $?
+}
 dump_fail() {
     if [[ "${HARNESS_VERBOSE:-0}" == "1" && -s "$CUR_DIR/out.log" ]]; then
         echo "      ── out.log ──"
@@ -944,6 +950,27 @@ assert_fcontains "$HS/ct_207.create" "--memory 1024"
 assert_fcontains "$HS/ct_207.create" "--rootfs local-lvm:6"
 assert_fcontains "$HS/ct_207.create" "hostname kanboard"
 assert_fcontains "$NGINX_SITE" "listen 9091 default_server;"
+dump_fail
+
+# ════════════════ I. bash -c-Muster (One-Liner mit angehängten Optionen) ════════════════
+t "bash -c-Muster: --status landet als \$0"
+reset_state
+seed_ct
+ec=$(run_installer_bash_c --status --id 200); assert_exit 0 "$ec"
+assert_out "Kanboard – Status (CT 200)"
+assert_out "Zustand   : running"
+
+t "bash -c-Muster: Installation mit angehängten Optionen"
+reset_state
+ec=$(run_installer_bash_c --non-interactive --id 230 --port 9092); assert_exit 0 "$ec"
+assert_out "Kanboard v1.2.59 ist bereit!"
+assert_fcontains "$HS/ct_230.create" "hostname kanboard"
+assert_fcontains "$NGINX_SITE" "listen 9092 default_server;"
+assert_out "http://10.120.5.42:9092/"
+: > "$HS/calls.log"
+ec=$(run_installer_bash_c --update --id 230); assert_exit 0 "$ec"
+assert_out "Update abgeschlossen"
+assert_no_calls "pct create"
 dump_fail
 
 echo

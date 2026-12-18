@@ -25,7 +25,7 @@
 set -Eeuo pipefail
 
 # ── Defaults ────────────────────────────────────────────────────────────────
-INSTALLER_VERSION="1.0.0"   # wird in --status/-Logs ausgegeben – hilft bei Fehlersuche
+INSTALLER_VERSION="1.0.1"   # wird in --status/-Logs ausgegeben – hilft bei Fehlersuche
 APP_NAME="Kanboard"
 UPSTREAM_OWNER="kanboard"
 UPSTREAM_REPO="kanboard"
@@ -174,6 +174,12 @@ need_val() { # <option> <$#>
 }
 
 parse_args() {
+  # ECHTES bash -c-Muster: Optionen hinter dem schließenden Anführungszeichen
+  # landen als $0 beim Script (bash -c "$(wget ...)" --id 215 ...) – einsortieren.
+  if [[ "${0:-}" == --* || "${0:-}" == -* ]]; then
+    set -- "$0" "$@"
+  fi
+
   # --opt=value in --opt value umwandeln
   local -a expanded=()
   local a
