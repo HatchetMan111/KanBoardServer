@@ -127,9 +127,9 @@ Steuerung:
 
 1. Rückfragen (oder direkt `--non-interactive`) → Storage-/Template-Wahl → Release-Ermittlung.
 2. Container wird erstellt, gestartet, IP und DNS geprüft.
-3. Im CT: Pakete installieren, Kanboard-Release laden/entpacken, DB migrieren, Admin-Passwort setzen, nginx/PHP-FPM/Timer einrichten.
-4. Verifikation: `nginx` + `php8.x-fpm` aktiv, `/healthcheck.php` antwortet von außen (HTTP 200, „Database connection is OK“).
-5. Ausgabe: URL, Admin-Login (`admin`) + Passwort (nur bei Installation/Reset), Root-PW, Update-/Status-Kommandos.
+3. Im CT: Pakete installieren, Kanboard-Release laden/entpacken, ModernUI-Plugin laden/kopieren, DB migrieren, Admin-Passwort setzen, nginx/PHP-FPM/Timer einrichten (inkl. Root-Redirect auf `/modern`, wenn ModernUI aktiv ist).
+4. Verifikation: `nginx` + `php8.x-fpm` aktiv, `/healthcheck.php` antwortet (HTTP 200, „Database connection is OK“), `/modern` antwortet und wird vom Host geprüft.
+5. Ausgabe: URL, Moderne UI (`/modern`, Startseite), Klassische UI (`/dashboard`), Admin-Login (`admin`) + Passwort (nur bei Installation/Reset), Root-PW, Update-/Status-Kommandos.
 
 ## Update
 
@@ -218,7 +218,7 @@ Der Harness mappt den Test-User per `unshare -rm` auf root und mockt `pct`, `pve
 
 ## Live-Verifikation
 
-Getestet am **18.12.2026** auf **ProxSmartHome** (Proxmox VE 9.1.1) mit dem **veröffentlichten One-Liner** aus diesem Repo (Raw-URL, Installer v1.0.1):
+Getestet am **18.12.2026** auf **ProxSmartHome** (Proxmox VE 9.1.1) mit dem **veröffentlichten One-Liner** aus diesem Repo (Raw-URL): Erstinstallation mit Installer v1.0.1, ModernUI-Update mit Installer v1.1.0 (Commit `9f36d65`).
 
 | Punkt | Ergebnis |
 |---|---|
@@ -227,13 +227,16 @@ Getestet am **18.12.2026** auf **ProxSmartHome** (Proxmox VE 9.1.1) mit dem **ve
 | LXC | CT 124 `kanboard`, `10.120.1.221:8080`, unprivileged 1, nesting=1, keyctl=1, onboot=1, rootfs `local` 4 GB |
 | Dienste | `nginx` active, `php8.4-fpm` active, `kanboard-cron.timer` active (nächster Lauf 03:15 CET), Zeitzone `Europe/Berlin` |
 | Healthcheck | `GET /healthcheck.php` → `{"status":200,"message":"Database connection is OK"}` |
-| Login | `admin` + generiertes Passwort → 302 auf `/dashboard` („My projects“, „Logout“); falsches Passwort → „Bad username or password“ |
+| Login klassisch | `admin` + generiertes Passwort → 302 auf `/dashboard` („My projects“, „Logout“); falsches Passwort → „Bad username or password“ |
 | Absicherung | `/data/config.php`, `/data/db.sqlite`, `/app/common.php`, `/vendor/autoload.php`, `/cli` → HTTP 404 |
-| Update | One-Liner `... --update` (Raw-URL): Container per Hostname erkannt, v1.2.59 neu geladen/geprüft, Admin-Passwort unverändert, Port 8080 erhalten, `php cli db:migrate` ok, `data -> /var/lib/kanboard/data` intakt |
-| Status | One-Liner `... --status --id 124`: `running`, Version v1.2.59, URL, `nginx active`, `PHP-FPM active (php8.4-fpm)` |
-| Reboot | `pct reboot 124`: danach wieder `10.120.1.221`, Healthcheck 200, nginx/php8.4-fpm/Timer active, Zeitzone `Europe/Berlin`, `onboot: 1` |
+| ModernUI-Update | One-Liner `... --update --id 124` (Installer v1.1.0): Kanboard-Release neu geladen/geprüft, `ModernUI-Plugin installiert (/modern)`, DB-Migration ok, `ModernUI antwortet unter /modern`, Admin-Passwort/Port/Daten unverändert |
+| Root-Redirect | `/` → 302 `/modern`; `/modern/` → 302 `/modern`; `/dashboard` → 302 `/login` (klassisch); `/modern` → 200 mit CSP-Nonce; `/plugins/ModernUI/Assets/app.js` + `app.css` → 200, SHA-256 identisch mit dem Repo-Stand |
+| ModernUI in der Praxis | Playwright/Chromium: Login über `/` → `/modern`; Dashboard (2 Projekte, 10 offene / 2 erledigte Aufgaben, 2 überfällig, 9 eigene); Board mit 4 Spalten (3/4/3/0 Karten); Drag & Drop zwischen Spalten (nach Reload persistiert); Aufgaben-Drawer (Titel-/Beschreibungs-Autosave, Markdown-Vorschau, Tags, Fälligkeit, Zuständig, Farbe, Teilaufgaben, Kommentare, „Als erledigt markieren“/„Wieder öffnen“); Spalte anlegen/umbenennen/WIP-Limit/löschen; Projekt anlegen mit deutschen Standardspalten (Backlog, Bereit, In Arbeit, Erledigt); Filter (Meine/Überfällig), Suche, Board-/Listenansicht, Dark/Light-Theme; keine Konsolenfehler |
+| Update (v1.0.1) | One-Liner `... --update` (Raw-URL): Container per Hostname erkannt, v1.2.59 neu geladen/geprüft, Admin-Passwort unverändert, Port 8080 erhalten, `php cli db:migrate` ok, `data -> /var/lib/kanboard/data` intakt |
+| Status | One-Liner `... --status --id 124` (v1.1.0): `running`, Version v1.2.59, URL, `ModernUI : aktiv (http://10.120.1.221:8080/modern)`, `nginx active`, `PHP-FPM active (php8.4-fpm)` |
+| Reboot | `pct reboot 124`: danach wieder `10.120.1.221`, Healthcheck 200, `/` → 302 `/modern`, nginx/php8.4-fpm/Timer active, Zeitzone `Europe/Berlin`, `onboot: 1` |
 
-Hinweise zum Lauf: Der Test-Host war während der Installation stark ausgelastet (Load Average ~20–30); `apt-get install` im CT brauchte dadurch mehrere Minuten. Die GitHub-API-Abfrage lief einmal in den 20-s-Timeout; seitdem greift zusätzlich ein Redirect-Fallback (`github.com/.../releases/latest` → `/releases/tag/...`, ohne API-Rate-Limit) und zuletzt die feste Fallback-Version `v1.2.59`. `raw.githubusercontent.com` cached bis zu 300 s (`cache-control: max-age=300`) – nach einem Push kann es daher einige Minuten dauern, bis der One-Liner die neue Version zieht (jsDelivr ist sofort aktuell). Zugangsdaten des Test-Containers werden hier nicht veröffentlicht; das Admin-Passwort wird beim Installieren generiert und einmal in der Zusammenfassung angezeigt.
+Hinweise zum Lauf: Der Test-Host war während der Installation stark ausgelastet (Load Average ~20–30); `apt-get install` im CT brauchte dadurch mehrere Minuten. Die GitHub-API-Abfrage lief einmal in den 20-s-Timeout; seitdem greift zusätzlich ein Redirect-Fallback (`github.com/.../releases/latest` → `/releases/tag/...`, ohne API-Rate-Limit) und zuletzt die feste Fallback-Version `v1.2.59`. `raw.githubusercontent.com` cached bis zu 300 s (`cache-control: max-age=300`) – nach einem Push kann es daher einige Minuten dauern, bis der One-Liner die neue Version zieht (jsDelivr ist sofort aktuell). Zugangsdaten des Test-Containers werden hier nicht veröffentlicht; das Admin-Passwort wird beim Installieren generiert und einmal in der Zusammenfassung angezeigt. Für den ModernUI-Praxistest wurden auf CT 124 zwei Demo-Projekte („Produktlaunch Q1“, „Website Relaunch“) angelegt.
 
 ## Lizenz
 
