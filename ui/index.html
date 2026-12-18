@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>KanBoard – Dev</title>
+    <script>
+      window.KB_MODERN = {
+        user: { id: 1, username: 'admin', name: 'Admin', role: 'app-admin', isAdmin: true },
+        csrf: 'dev',
+        appVersion: 'dev',
+        appName: 'KanBoard',
+        apiUrl: '/modern/api',
+        loginUrl: '/modern/login',
+        logoutUrl: '/modern/logout',
+        modernUrl: '/modern',
+        classicUrl: '/dashboard',
+        assetBase: '',
+        timezone: 'Europe/Berlin',
+      };
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

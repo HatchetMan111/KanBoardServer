@@ -1,10 +1,10 @@
 # 🗂️ KanBoardServer
 
-One-Click-Installer für [Kanboard](https://github.com/kanboard/kanboard) (`kanboard/kanboard`, MIT-Lizenz): ein schlankes, selbstgehostetes Kanban-Board mit PHP, nginx und SQLite – als unprivilegierter LXC-Container auf Proxmox VE.
+One-Click-Installer für [Kanboard](https://github.com/kanboard/kanboard) (`kanboard/kanboard`, MIT-Lizenz): ein schlankes, selbstgehostetes Kanban-Board mit PHP, nginx und SQLite – als unprivilegierter LXC-Container auf Proxmox VE. **Inklusive ModernUI:** einer modernen React-Oberfläche unter `/modern`, die die klassische Kanboard-UI ergänzt.
 
-Repo: `HatchetMan111/KanBoardServer` · Installer v1.0.1 · Upstream-Release-Tarball `kanboard/kanboard` (enthält `vendor/`)
+Repo: `HatchetMan111/KanBoardServer` · Installer v1.1.0 · Kanboard `v1.2.59` · ModernUI `1.0.0`
 
-Kein Docker, kein Composer-Build: Der Installer lädt das offizielle GitHub-Release-Tarball, entpackt es nach `/var/www/kanboard` und richtet nginx + PHP-FPM ein. SQLite-Datenbank, Uploads und `config.php` liegen persistent unter `/var/lib/kanboard/data` und überleben Updates.
+Kein Docker, kein Composer-Build, kein Node auf dem Server: Der Installer lädt das offizielle Kanboard-Release-Tarball, entpackt es nach `/var/www/kanboard` und richtet nginx + PHP-FPM ein. Das ModernUI-Plugin kommt vorkompiliert aus diesem Repo dazu. SQLite-Datenbank, Uploads und `config.php` liegen persistent unter `/var/lib/kanboard/data` und überleben Updates.
 
 ## Installation
 
@@ -26,6 +26,38 @@ Der Installer fragt interaktiv nach ID, Hostname, CPU, RAM, Disk, Port, Unprivil
 CTID=215 CPU=1 RAM=1024 DISK=4 bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/KanBoardServer/main/install/kanboard.sh)" --non-interactive
 ```
 
+Nach der Installation ist die moderne Oberfläche die Startseite:
+
+- `http://<CT-IP>:<Port>/` → leitet auf `/modern` um
+- `http://<CT-IP>:<Port>/modern` → ModernUI (Login mit dem Kanboard-Konto)
+- `http://<CT-IP>:<Port>/dashboard` → klassische Kanboard-Oberfläche (jederzeit erreichbar, u. a. für Admin-Einstellungen oder Plugins)
+
+## ✨ ModernUI – die moderne Oberfläche
+
+ModernUI ist ein Kanboard-Plugin (`plugin/ModernUI`) mit einer React/Vite-Single-Page-App. Es nutzt die Kanboard-Session, die Kanboard-Benutzer und -Rollen (Admin, Projektmanager, Mitglied) sowie serverseitige CSRF-Tokens – es gibt keine separate Anmeldung und keine zweite Datenbank.
+
+**Was die UI kann:**
+
+- **Login:** Eigenständige, zweigeteilte Login-Seite mit Show-Passwort, Fehlermeldungen und Theme-Umschalter; Anmeldung über das bestehende Kanboard-Konto.
+- **Dashboard:** Begrüßung, Kennzahlen (offene Aufgaben, Projekte, überfällig, meine Aufgaben), Projektkarten mit Fortschrittsbalken und „Meine Aufgaben“-Liste; Suche über Projekte und eigene Aufgaben.
+- **Board:** Drag & Drop zwischen Spalten und Swimlanes (mit Einfüge-Indikator und optimistischem Update), Schnell-Anlegen direkt in der Spalte (`Enter`), Spalten-Menü (umbenennen, WIP-Limit, löschen, hinzufügen), Filter (Alle / Meine / Überfällig), Suche, Umschalter Board/Liste, Karten mit Kategorie, Tags, Fälligkeit, Kommentar-/Teilaufgaben-Zählern, Farbe und Avatar.
+- **Aufgaben-Drawer:** Auto-Speichern für Titel und Beschreibung (Markdown mit Vorschau), Zuständig, Fälligkeit, Spalte/Swimlane verschieben, Kategorie, Status „Als erledigt markieren“ / „Wieder öffnen“, Farbe, Tags, Teilaufgaben mit Fortschritt, Kommentare (Markdown) sowie Löschen mit Bestätigung.
+- **Projekte anlegen:** Modal mit Name, Kürzel-Vorschlag, Beschreibung, optional privatem Projekt und automatisch auf Deutsch angelegten Standardspalten (Backlog, Bereit, In Arbeit, Erledigt).
+- **Design & Bedienung:** Warmes Amber/Ink-Design mit Inter Variable, Heller & Dunkler Modus (System-/LocalStorage), responsives Layout (Off-Canvas-Sidebar und horizontales Board auf Mobilgeräten), Tastenkürzel `/` für Suche und `Esc` zum Schließen von Drawer/Dialogen.
+
+**Sicherheit:** Die SPA läuft in derselben Kanboard-Session. Schreibende API-Aufrufe benötigen den reusable CSRF-Token (`X-CSRF-Token`); jede Aktion prüft serverseitig Projektzugriff und Projektrolle (z. B. Spalten nur für Manager, Löschen nur mit Berechtigung). Die HTML-Shell setzt eine CSP mit Nonce, `nosniff` und `Referrer-Policy`.
+
+**Architektur:**
+
+```
+plugin/ModernUI/
+├── Plugin.php                       # Routen /modern, /modern/login, /modern/logout, /modern/api + ACL
+├── Controller/ModernController.php  # HTML-Shell, Login/Logout (Kanboard-Authentifizierung)
+├── Controller/ModernApiController.php # JSON-API (bootstrap, project, task, column, subtask, comment, …)
+└── Assets/                          # vorkompiliertes React/Vite-Bundle (app.js, app.css, Inter-Fonts)
+ui/                                  # React-Quellcode (Vite) – Node wird nur zum Bauen gebraucht
+```
+
 ## Was das Script tut
 
 1. Prüft `pveam`-Templates (Debian 13, Fallback Debian 12) **passend zur Host-Architektur** (`amd64`/`arm64`) und lädt es in `local`.
@@ -35,10 +67,11 @@ CTID=215 CPU=1 RAM=1024 DISK=4 bash -c "$(wget -qLO - https://raw.githubusercont
 5. Installiert im CT `nginx`, `php-fpm`/`php-cli` und die Kanboard-Extensions (`sqlite3`, `mbstring`, `xml`, `gd`, `opcache`, `curl`, `zip`) – ohne Composer, ohne Node.
 6. Legt `/var/lib/kanboard/data` (persistent, `www-data`, 0750) und `config.php` (`ENABLE_URL_REWRITE=true`) an; `data/` im App-Verzeichnis wird Symlink dorthin.
 7. Lädt das offizielle Release-Tarball `https://github.com/kanboard/kanboard/archive/refs/tags/<version>.tar.gz`, prüft den Inhalt (`app/common.php`, `cli`, `healthcheck.php`, `vendor/autoload.php`) und tauscht `/var/www/kanboard` atomar aus. Bei Updates bleiben `plugins/`, `config.php` und die Datenbank erhalten.
-8. Führt `php cli db:migrate` als `www-data` aus und setzt das Passwort des Kanboard-Benutzers `admin` (generiert und einmal angezeigt, oder per `--admin-password`).
-9. Schreibt PHP-INI (`date.timezone=Europe/Berlin`, 32-MB-Uploads, OPcache) und nginx-Site auf Port `--port` (Default 8080): nur `index.php`, `jsonrpc.php` und `healthcheck.php` dürfen PHP ausführen; `app/`, `libs/`, `vendor/`, `data/`, `cli` und `.log`/`.sqlite` werden mit 404 blockiert.
-10. Legt einen täglichen systemd-Timer (`kanboard-cron.timer`, 03:15) für `php cli cronjob` an (überfällige Aufgaben/Benachrichtigungen).
-11. Startet PHP-FPM und nginx, prüft `systemctl is-active` und `/healthcheck.php` vom Proxmox-Host und zeigt URL, Admin-Login/Passwort, Root-Passwort und Update-Kommando an.
+8. Lädt das ModernUI-Tarball aus diesem Repo (`https://github.com/HatchetMan111/KanBoardServer/archive/refs/heads/main.tar.gz`), prüft `Plugin.php`, Controller und gebaute Assets und kopiert das Plugin nach `/var/www/kanboard/plugins/ModernUI` (bei Updates wird ModernUI gezielt ersetzt, andere Plugins bleiben unberührt). Scheitert der Download oder ist das Tarball unvollständig, läuft die Installation mit der klassischen UI weiter; eine bereits vorhandene ModernUI-Version bleibt bei Updates erhalten.
+9. Führt `php cli db:migrate` als `www-data` aus und setzt das Passwort des Kanboard-Benutzers `admin` (generiert und einmal angezeigt, oder per `--admin-password`).
+10. Schreibt PHP-INI (`date.timezone=Europe/Berlin`, 32-MB-Uploads, OPcache) und nginx-Site auf Port `--port` (Default 8080): nur `index.php`, `jsonrpc.php` und `healthcheck.php` dürfen PHP ausführen; `app/`, `libs/`, `vendor/`, `data/`, `cli` und `.log`/`.sqlite` werden mit 404 blockiert. Wenn ModernUI aktiv ist, leiten `location = /` und `location = /modern/` per 302 auf `/modern` um.
+11. Legt einen täglichen systemd-Timer (`kanboard-cron.timer`, 03:15) für `php cli cronjob` an (überfällige Aufgaben/Benachrichtigungen).
+12. Startet PHP-FPM und nginx, prüft `systemctl is-active`, `/healthcheck.php` und (wenn ModernUI installiert ist) `/modern`. Antwortet `/modern` nicht, wird der Root-Redirect automatisch wieder deaktiviert, sodass `/` klassisch funktioniert. Danach prüft der Host `/healthcheck.php` von außen und zeigt URL, moderne/klassische UI, Admin-Login/Passwort, Root-Passwort und Update-Kommando an.
 
 ## Ressourcen
 
@@ -105,7 +138,8 @@ bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/KanBoardS
 ```
 
 - Erkennt den Container über Hostname `kanboard` (oder `--id`), startet ihn bei Bedarf, lädt das aktuelle Release und tauscht nur den Code unter `/var/www/kanboard` aus.
-- **Bleiben erhalten:** SQLite-DB (`data/db.sqlite`), Uploads (`data/files/`), `data/config.php`, installierte Plugins (`plugins/`), der konfigurierte Port (aus `/etc/kanboard/kanboard.env`) und das Admin-Passwort.
+- **Bleiben erhalten:** SQLite-DB (`data/db.sqlite`), Uploads (`data/files/`), `data/config.php`, eigene Plugins (`plugins/`), der konfigurierte Port (aus `/etc/kanboard/kanboard.env`) und das Admin-Passwort.
+- **ModernUI** wird dabei aus dem Repo-Tarball aktualisiert (alte ModernUI-Dateien werden ersetzt, andere Plugins bleiben). Scheitert der Download, bleibt eine vorhandene ModernUI-Installation aktiv; ohne vorhandene ModernUI bleibt die klassische UI Standard.
 - Danach läuft `php cli db:migrate` (Schema-Upgrade) und die Verifikation wie bei der Installation.
 - Admin-Passwort zurücksetzen: `... --update --admin-password 'NeuesPasswort123'` (min. 8 Zeichen).
 
@@ -141,6 +175,7 @@ Enthalten: `db.sqlite` (SQLite-Datenbank), `files/` (Uploads), `config.php`, ggf
 - **Admin-Passwort:** Der Installer ersetzt das Kanboard-Standardpasswort `admin`/`admin` sofort durch ein zufälliges oder per `--admin-password` vorgegebenes Passwort. Das Passwort wird nur einmal in der Zusammenfassung angezeigt – sicher speichern. Das Root-Passwort des Containers wird ebenfalls generiert und angezeigt.
 - **Kein TLS im Container:** Kanboard lauscht im LAN auf HTTP (`:8080`). Für Zugriff von außen einen Reverse Proxy mit HTTPS davor setzen (Caddy/nginx/Traefik) oder per VPN/Tailscale ins LAN. Port nicht pauschal ins Internet freigeben.
 - **nginx-Härtung:** Nur die Front-Controller `index.php`, `jsonrpc.php`, `healthcheck.php` führen PHP aus; `app/`, `libs/`, `vendor/`, `data/`, `cli`, `.log`/`.sqlite` und Dotfiles liefern 404.
+- **ModernUI:** Nutzt ausschließlich die Kanboard-Session und prüft Berechtigungen serverseitig über die Kanboard-Modelle/Projektrollen. Schreibende API-Aufrufe verlangen den reusable CSRF-Token; die HTML-Shell liefert eine CSP mit Nonce. Die statischen Assets liegen unter `/plugins/ModernUI/Assets/` und enthalten kein PHP.
 - **Dateirechte:** Code root-owned, `data/` und `plugins/` gehören `www-data`; `config.php` liegt in `data/` (0640).
 - **Backups:** Vor Updates/Änderungen Backup ziehen (siehe oben). Ein Snapshot des CTs vor dem ersten Update ist ebenfalls sinnvoll.
 - **Update-Kanal:** Der Installer lädt Code direkt vom offiziellen GitHub-Release-Tag (HTTPS); Version pinnen mit `--version`, wenn Reproduzierbarkeit gewünscht ist.
@@ -154,13 +189,17 @@ Enthalten: `db.sqlite` (SQLite-Datenbank), `files/` (Uploads), `config.php`, ggf
 - **Idempotenz:** Ein normaler Installationslauf auf eine belegte CT-ID bricht mit Hinweis auf `--update` ab (interaktiv wird das Update angeboten). `--update` erkennt den Container am Hostnamen `kanboard`; bei abweichendem Hostnamen `--id` mitgeben.
 - **Kein `--https`:** Anders als bei manchen anderen Installern gibt es bewusst kein selbstsigniertes TLS im CT – Kanboard läuft hinter Reverse Proxy/VPN.
 - **Release-Tarball:** Die GitHub-Releases von Kanboard haben keine angehängten Assets; der Installer nutzt daher das Tag-Archiv `archive/refs/tags/<tag>.tar.gz`, das `vendor/` enthält (per `.gitattributes` geprüft).
+- **ModernUI-Plugin:** Wird aus `HatchetMan111/KanBoardServer` (Branch `main`) geladen. Ohne GitHub-Zugriff läuft die Installation mit der klassischen UI weiter (kein Root-Redirect); eine bereits installierte ModernUI-Version bleibt bei Updates erhalten. Auf dem Server wird kein Node benötigt, da die Assets vorkompiliert im Repo liegen.
+- **ModernUI selbst bauen:** Nur für Änderungen an der UI nötig – `cd ui && npm install && npm run build` schreibt `app.js`, `app.css` und die Fonts nach `plugin/ModernUI/Assets/`.
 
 ## Projektstruktur & Tests
 
 ```
 Kanboard-Proxmox/
-├── install/kanboard.sh   # Host-Installer (One-Liner-Ziel)
-├── harness/run.sh        # Mock-Harness (End-to-End gegen gemockte Proxmox-Umgebung)
+├── install/kanboard.sh      # Host-Installer (One-Liner-Ziel)
+├── harness/run.sh           # Mock-Harness (End-to-End gegen gemockte Proxmox-Umgebung)
+├── plugin/ModernUI/         # Kanboard-Plugin: Routen, JSON-API, vorkompilierte SPA-Assets
+├── ui/                      # React/Vite-Quellcode der ModernUI (npm install && npm run build)
 ├── README.md
 └── LICENSE
 ```
@@ -169,11 +208,11 @@ Tests:
 
 ```bash
 bash -n install/kanboard.sh
-shellcheck -S warning install/kanboard.sh
-bash harness/run.sh        # Mock-Harness, Exit 0 = alle Cases grün
+shellcheck -S warning install/kanboard.sh harness/run.sh
+bash harness/run.sh        # Mock-Harness, 301 Assertions, Exit 0 = alle Cases grün
 ```
 
-Der Harness mappt den Test-User per `unshare -rm` auf root und mockt `pct`, `pveam`, `pvesm`, `pvesh`, `qm`, `curl`, `systemctl`, `nginx`, `php`, `runuser`, `apt-get`, `ip`, `getent` u. a. Das echte Release-Tarball wird simuliert, aber Entpacken, Symlink `data/`, `config.php`, nginx-Konfig, PHP-INI und systemd-Units werden real im Mock-Root geprüft. Abgedeckt sind: Argument-/Wertevalidierung, Default-Installation, explizite Flags, `--opt=value`, `bash -c`-Muster (One-Liner mit angehängten Optionen, Option als `$0`), Fallback-Version, ARM64-Template, Storage-Auswahl inkl. zu vollem Thin-Pool, Fehlerfälle (Download, nginx-Test, Healthcheck, DNS, IP), Update (Auto-Erkennung, Plugin-/config-/DB-Erhalt, Port-Erhalt, Passwort-Reset, gestoppter CT), Status, Uninstall und interaktive stdin-Installation (239 Cases/Assertions).
+Der Harness mappt den Test-User per `unshare -rm` auf root und mockt `pct`, `pveam`, `pvesm`, `pvesh`, `qm`, `curl`, `systemctl`, `nginx`, `php`, `runuser`, `apt-get`, `ip`, `getent` u. a. Das echte Release-Tarball wird simuliert, aber Entpacken, Symlink `data/`, `config.php`, nginx-Konfig, PHP-INI und systemd-Units werden real im Mock-Root geprüft. Abgedeckt sind: Argument-/Wertevalidierung, Default-Installation, explizite Flags, `--opt=value`, `bash -c`-Muster (One-Liner mit angehängten Optionen, Option als `$0`), Fallback-Version, ARM64-Template, Storage-Auswahl inkl. zu vollem Thin-Pool, Fehlerfälle (Download, nginx-Test, Healthcheck, DNS, IP), ModernUI-Deployment (Plugin-Dateien, Root-Redirect in nginx, Meta-Flag, Update ersetzt ModernUI und erhält fremde Plugins, Download-Fehler/unvollständiges Tarball/`/modern`-Fehler mit Fallback auf die klassische UI), Update (Auto-Erkennung, Plugin-/config-/DB-Erhalt, Port-Erhalt, Passwort-Reset, gestoppter CT), Status, Uninstall und interaktive stdin-Installation (301 Cases/Assertions).
 
 **Live-Test:** siehe Abschnitt „Live-Verifikation“ unten.
 

@@ -10,6 +10,9 @@
 #  Tarball von GitHub geladen (enthält vendor/) und nach /var/www/kanboard
 #  entpackt. Persistente Daten (SQLite-DB, Anhänge, config.php) liegen unter
 #  /var/lib/kanboard/data und überleben Updates.
+#  Zusätzlich wird das ModernUI-Plugin aus diesem Repo installiert: eine
+#  moderne React-Oberfläche unter /modern (Startseite / leitet dorthin um,
+#  die klassische Oberfläche bleibt unter /dashboard erreichbar).
 #
 #  Installation (auf dem Proxmox-Host als root):
 #    bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/KanBoardServer/main/install/kanboard.sh)"
@@ -25,7 +28,7 @@
 set -Eeuo pipefail
 
 # ── Defaults ────────────────────────────────────────────────────────────────
-INSTALLER_VERSION="1.0.1"   # wird in --status/-Logs ausgegeben – hilft bei Fehlersuche
+INSTALLER_VERSION="1.1.0"   # wird in --status/-Logs ausgegeben – hilft bei Fehlersuche
 APP_NAME="Kanboard"
 UPSTREAM_OWNER="kanboard"
 UPSTREAM_REPO="kanboard"
@@ -33,6 +36,8 @@ REPO_URL="https://github.com/${UPSTREAM_OWNER}/${UPSTREAM_REPO}"
 VERSION_FALLBACK="v1.2.59"   # Fallback, wenn die GitHub-Release-Abfrage scheitert
 
 ONE_LINER='bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/KanBoardServer/main/install/kanboard.sh)"'
+# ModernUI-Plugin (moderne Oberfläche, /modern) – wird aus diesem Repo geladen
+MODERN_PLUGIN_URL="${MODERN_PLUGIN_URL:-https://github.com/HatchetMan111/KanBoardServer/archive/refs/heads/main.tar.gz}"
 
 # Container
 CT_ID="${CTID:-}"             # leer = automatisch (nächste freie ID)
@@ -604,7 +609,8 @@ write_inner_script() {
 # =============================================================================
 # Kanboard In-Container-Setup (idempotent – sicher für Update & Re-Run)
 # Variablen via env: KB_MODE=install|update, KB_VERSION, KB_PORT, KB_HOSTNAME,
-#                    KB_CT_IP, KB_ADMIN_PASSWORD (leer = nicht ändern)
+#                    KB_CT_IP, KB_ADMIN_PASSWORD (leer = nicht ändern),
+#                    KB_MODERN_URL (Repo-Tarball für das ModernUI-Plugin)
 # =============================================================================
 set -Eeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
@@ -718,6 +724,39 @@ chown -R www-data:www-data "$APP_DIR/plugins"
 chmod 755 "$APP_DIR" "$APP_DIR/plugins"
 ok "Kanboard-Code unter ${APP_DIR} installiert (data -> ${DATA_DIR})"
 
+# ── ModernUI-Plugin (moderne Oberfläche unter /modern) ──────────────────────
+MODERN_URL="${KB_MODERN_URL:-https://github.com/HatchetMan111/KanBoardServer/archive/refs/heads/main.tar.gz}"
+MODERN_TARBALL="$TMPDIR/modernui.tar.gz"
+MODERN_STAGE="$TMPDIR/modernui"
+MODERN_OK=0
+echo ">>> Lade ModernUI-Plugin ..."
+if curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 20 --max-time 120 -o "$MODERN_TARBALL" "$MODERN_URL" 2>/dev/null; then
+  mkdir -p "$MODERN_STAGE"
+  if tar -xzf "$MODERN_TARBALL" --strip-components=1 --no-same-owner -C "$MODERN_STAGE" 2>/dev/null \
+     && [[ -f "$MODERN_STAGE/plugin/ModernUI/Plugin.php" ]] \
+     && [[ -f "$MODERN_STAGE/plugin/ModernUI/Controller/ModernController.php" ]] \
+     && [[ -f "$MODERN_STAGE/plugin/ModernUI/Controller/ModernApiController.php" ]] \
+     && [[ -f "$MODERN_STAGE/plugin/ModernUI/Assets/app.js" ]] \
+     && [[ -f "$MODERN_STAGE/plugin/ModernUI/Assets/app.css" ]]; then
+    mkdir -p "$APP_DIR/plugins"
+    rm -rf "$APP_DIR/plugins/ModernUI"
+    cp -a "$MODERN_STAGE/plugin/ModernUI" "$APP_DIR/plugins/ModernUI"
+    chown -R www-data:www-data "$APP_DIR/plugins/ModernUI"
+    chmod -R u=rwX,g=rX,o=rX "$APP_DIR/plugins/ModernUI"
+    MODERN_OK=1
+    ok "ModernUI-Plugin installiert (/modern)"
+  else
+    warn "ModernUI-Plugin-Tarball unvollständig – klassische Oberfläche bleibt Standard."
+  fi
+else
+  warn "ModernUI-Plugin konnte nicht geladen werden – klassische Oberfläche bleibt Standard."
+fi
+# Bei Update: falls Download scheitert, vorhandene ModernUI-Installation weiter nutzen.
+if [[ "$MODERN_OK" != "1" && -f "$APP_DIR/plugins/ModernUI/Plugin.php" && -f "$APP_DIR/plugins/ModernUI/Assets/app.js" ]]; then
+  MODERN_OK=1
+  warn "ModernUI: vorhandene Plugin-Version wird weiterverwendet."
+fi
+
 # ── Datenbank migrieren & Admin-Passwort setzen ─────────────────────────────
 DB_FILE="$DATA_DIR/db.sqlite"
 FRESH=0
@@ -761,7 +800,7 @@ done
 
 # ── nginx-Site ──────────────────────────────────────────────────────────────
 mkdir -p /etc/nginx/sites-available /etc/nginx/sites-enabled
-cat > /tmp/kanboard-nginx.conf <<'NGINXEOF'
+cat > "$TMPDIR/kanboard-nginx.conf" <<'NGINXEOF'
 server {
     listen __PORT__ default_server;
     server_name _;
@@ -771,6 +810,15 @@ server {
 
     client_max_body_size 32M;
     server_tokens off;
+
+    # MODERN_START – Startseite auf die moderne Oberfläche umleiten (nur wenn ModernUI aktiv)
+    location = / {
+        return 302 /modern;
+    }
+    location = /modern/ {
+        return 302 /modern;
+    }
+    # MODERN_END
 
     location / {
         try_files $uri $uri/ /index.php$is_args$args;
@@ -810,11 +858,16 @@ server {
 }
 NGINXEOF
 
-sed -e "s|__PORT__|${KB_PORT}|g" \
-    -e "s|__APP_DIR__|${APP_DIR}|g" \
-    -e "s|__PHP_SOCK__|${PHP_SOCK}|g" \
-    /tmp/kanboard-nginx.conf > /etc/nginx/sites-available/kanboard.conf
-rm -f /tmp/kanboard-nginx.conf
+render_nginx_conf() {
+  sed -e "s|__PORT__|${KB_PORT}|g" \
+      -e "s|__APP_DIR__|${APP_DIR}|g" \
+      -e "s|__PHP_SOCK__|${PHP_SOCK}|g" \
+      "$TMPDIR/kanboard-nginx.conf" > /etc/nginx/sites-available/kanboard.conf
+  if [[ "${MODERN_OK:-0}" != "1" ]]; then
+    sed -i '/# MODERN_START/,/# MODERN_END/d' /etc/nginx/sites-available/kanboard.conf
+  fi
+}
+render_nginx_conf
 rm -f /etc/nginx/sites-enabled/default
 ln -sfn /etc/nginx/sites-available/kanboard.conf /etc/nginx/sites-enabled/kanboard.conf
 nginx -t || die "nginx-Konfiguration ungültig."
@@ -873,6 +926,7 @@ KANBOARD_PHP_SERVICE=${FPM_SVC}
 KANBOARD_ADMIN_USER=${ADMIN_USER}
 KANBOARD_DATA_DIR=${DATA_DIR}
 KANBOARD_HOSTNAME=${KB_HOSTNAME}
+KANBOARD_MODERN_UI=${MODERN_OK:-0}
 METAEOF
 chmod 644 "$META_FILE"
 
@@ -893,6 +947,37 @@ if [[ "$HEALTH_OK" -ne 1 ]]; then
   die "Kanboard antwortet nicht auf http://127.0.0.1:${KB_PORT}/healthcheck.php"
 fi
 ok "Kanboard läuft (Healthcheck /healthcheck.php)"
+
+# ── ModernUI prüfen (Route /modern); bei Fehler Root-Redirect deaktivieren ──
+if [[ "${MODERN_OK:-0}" == "1" ]]; then
+  MODERN_HTTP=0
+  for _ in 1 2 3 4 5; do
+    if curl -fsS --max-time 5 "http://127.0.0.1:${KB_PORT}/modern" >/dev/null 2>&1; then
+      MODERN_HTTP=1
+      break
+    fi
+    sleep 1
+  done
+  if [[ "$MODERN_HTTP" == "1" ]]; then
+    ok "ModernUI antwortet unter /modern"
+  else
+    warn "ModernUI antwortet nicht – Root-Redirect wird deaktiviert, klassische Oberfläche bleibt Standard."
+    MODERN_OK=0
+    render_nginx_conf
+    nginx -t >/dev/null 2>&1 || true
+    systemctl reload nginx >/dev/null 2>&1 || systemctl restart nginx >/dev/null 2>&1 || true
+    cat > "$META_FILE" <<METAEOF
+KANBOARD_VERSION=${KB_VERSION}
+KANBOARD_PORT=${KB_PORT}
+KANBOARD_PHP_SERVICE=${FPM_SVC}
+KANBOARD_ADMIN_USER=${ADMIN_USER}
+KANBOARD_DATA_DIR=${DATA_DIR}
+KANBOARD_HOSTNAME=${KB_HOSTNAME}
+KANBOARD_MODERN_UI=0
+METAEOF
+    chmod 644 "$META_FILE"
+  fi
+fi
 echo ">>> Setup abgeschlossen."
 INNEREOF
 }
@@ -909,6 +994,7 @@ run_inner() { # <mode> <admin_pw_for_this_run>
     KB_HOSTNAME="$CT_HOSTNAME" \
     KB_CT_IP="$CT_IP_ADDR" \
     KB_ADMIN_PASSWORD="$admin_pw" \
+    KB_MODERN_URL="$MODERN_PLUGIN_URL" \
     bash /root/setup-inner.sh
   pct exec "$CT_ID" -- rm -f /root/setup-inner.sh >/dev/null 2>&1 || true
 }
@@ -986,7 +1072,7 @@ verify_install() {
 # ── Zusammenfassung ─────────────────────────────────────────────────────────
 summary() {
   detect_effective
-  local url cfg hn cores mem disk rootfs version admin_user storage_info
+  local url cfg hn cores mem disk rootfs version admin_user storage_info modern_ui
   url="http://${CT_IP_ADDR}:${EFFECTIVE_PORT}/"
 
   cfg=$(pct config "$CT_ID" 2>/dev/null || true)
@@ -1007,10 +1093,15 @@ summary() {
   [[ -n "$version" ]] || version="$RESOLVED_VERSION"
   admin_user=$(env_file_value KANBOARD_ADMIN_USER)
   [[ -n "$admin_user" ]] || admin_user="admin"
+  modern_ui=$(env_file_value KANBOARD_MODERN_UI)
 
   printf '\n'
   ok "${APP_NAME} ${version} ist bereit!"
   printf '  URL            : %s%s%s\n' "$GN" "$url" "$CL"
+  if [[ "$modern_ui" == "1" ]]; then
+    printf '  Moderne UI     : %s%smodern%s (Startseite / leitet dorthin um)\n' "$GN" "$url" "$CL"
+  fi
+  printf '  Klassische UI  : %s%sdashboard%s\n' "$GN" "$url" "$CL"
   printf '  Admin-Login    : %s\n' "$admin_user"
   if [[ -n "$ADMIN_PASSWORD_SHOW" ]]; then
     printf '  Admin-Passwort : %s%s%s  (wird nur einmal angezeigt – bitte sicher speichern)\n' \
@@ -1061,7 +1152,7 @@ update_script() {
 show_status() {
   CURRENT_STAGE="Status"
   resolve_existing_ct
-  local state version port php_svc nginx_state php_state hn ip
+  local state version port php_svc nginx_state php_state hn ip modern_ui
   state=$(pct status "$CT_ID" | awk '{print $2}')
 
   printf '\n%s – Status (CT %s)\n' "$APP_NAME" "$CT_ID"
@@ -1079,10 +1170,16 @@ show_status() {
   hn=$(pct config "$CT_ID" 2>/dev/null | awk -F': ' '/^hostname:/ {print $2; exit}')
   nginx_state=$(pct exec "$CT_ID" -- systemctl is-active nginx 2>/dev/null | head -n1 || true)
   php_state=$(pct exec "$CT_ID" -- systemctl is-active "$php_svc" 2>/dev/null | head -n1 || true)
+  modern_ui=$(env_file_value KANBOARD_MODERN_UI)
 
   printf '  Hostname  : %s\n' "${hn:-$CT_HOSTNAME}"
   printf '  Version   : %s\n' "${version:-unbekannt}"
   printf '  URL       : http://%s:%s/\n' "${ip:-<keine IP>}" "${port:-8080}"
+  if [[ "$modern_ui" == "1" ]]; then
+    printf '  ModernUI  : aktiv (http://%s:%s/modern)\n' "${ip:-<keine IP>}" "${port:-8080}"
+  else
+    printf '  ModernUI  : nicht installiert (klassische Oberfläche)\n'
+  fi
   printf '  nginx     : %s\n' "${nginx_state:-unbekannt}"
   printf '  PHP-FPM   : %s (%s)\n' "${php_state:-unbekannt}" "${php_svc:-unbekannt}"
   printf '  Daten     : /var/lib/kanboard/data\n'

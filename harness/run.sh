@@ -52,6 +52,23 @@ XML
 touch "$KB_SRC/plugins/.gitkeep"
 tar -czf "$MK/kanboard-mock.tar.gz" -C "$MK/src" kanboard-1.2.59
 
+# Deterministischer Mock-ModernUI-Repo-Tarball (Struktur wie KanBoardServer/main)
+MODERN_SRC="$MK/src/KanBoardServer-main/plugin/ModernUI"
+mkdir -p "$MODERN_SRC/Controller" "$MODERN_SRC/Assets/assets"
+echo '<?php // mock ModernUI plugin' > "$MODERN_SRC/Plugin.php"
+echo '<?php // mock ModernUI controller' > "$MODERN_SRC/Controller/ModernController.php"
+echo '<?php // mock ModernUI api controller' > "$MODERN_SRC/Controller/ModernApiController.php"
+echo '// mock ModernUI app.js' > "$MODERN_SRC/Assets/app.js"
+echo '/* mock ModernUI app.css */' > "$MODERN_SRC/Assets/app.css"
+echo 'mockfont' > "$MODERN_SRC/Assets/assets/font.woff2"
+tar -czf "$MK/modernui-mock.tar.gz" -C "$MK/src" KanBoardServer-main
+
+# Unvollständiger ModernUI-Tarball (fehlende Assets) für Fallback-Tests
+MODERN_BAD="$MK/src/KanBoardServer-bad/plugin/ModernUI"
+mkdir -p "$MODERN_BAD/Controller"
+echo '<?php // incomplete' > "$MODERN_BAD/Plugin.php"
+tar -czf "$MK/modernui-bad.tar.gz" -C "$MK/src" KanBoardServer-bad
+
 PASSED=0; FAILED=0; CUR_NAME=""; CUR_DIR=""
 pass() { PASSED=$((PASSED + 1)); echo "  ✔ $CUR_NAME – $1"; }
 fail() { FAILED=$((FAILED + 1)); echo "  ✘ $CUR_NAME – $1"; [[ -n "${2:-}" ]] && echo "      ↳ $2"; }
@@ -329,9 +346,21 @@ case "$url" in
         if [[ -f "$HS/download_fail" ]]; then exit 22; fi
         if [[ -n "$outfile" ]]; then cp "$MK/kanboard-mock.tar.gz" "$outfile"; else cat "$MK/kanboard-mock.tar.gz"; fi
         exit 0 ;;
+    */HatchetMan111/KanBoardServer/archive/refs/heads/main.tar.gz)
+        if [[ -f "$HS/modern_fail" ]]; then exit 22; fi
+        if [[ -f "$HS/modern_incomplete" ]]; then
+            if [[ -n "$outfile" ]]; then cp "$MK/modernui-bad.tar.gz" "$outfile"; else cat "$MK/modernui-bad.tar.gz"; fi
+            exit 0
+        fi
+        if [[ -n "$outfile" ]]; then cp "$MK/modernui-mock.tar.gz" "$outfile"; else cat "$MK/modernui-mock.tar.gz"; fi
+        exit 0 ;;
     *healthcheck.php*)
         if [[ -f "$HS/fail_health" ]]; then exit 7; fi
         printf '{"status":200,"message":"Database connection is OK"}\n'
+        exit 0 ;;
+    */modern|*/modern/)
+        if [[ -f "$HS/modern_http_fail" ]]; then exit 7; fi
+        printf '<!DOCTYPE html><title>Kanboard</title><div id="root"></div>\n'
         exit 0 ;;
     https://api.github.com/repos/kanboard/kanboard/releases/latest)
         [[ -f "$HS/version_api_fail" ]] && exit 22
@@ -545,6 +574,7 @@ KANBOARD_PHP_SERVICE=php8.2-fpm
 KANBOARD_ADMIN_USER=admin
 KANBOARD_DATA_DIR=$DATA_DIR
 KANBOARD_HOSTNAME=kanboard
+KANBOARD_MODERN_UI=1
 EOF
     touch "$HS/svc/nginx" "$HS/svc/php8.2-fpm"
 }
@@ -667,6 +697,10 @@ assert_out "Service php8.2-fpm ist aktiv"
 assert_out "Web-UI antwortet (http://10.120.5.42:8080/healthcheck.php)"
 assert_out "Kanboard v1.2.59 ist bereit!"
 assert_out "http://10.120.5.42:8080/"
+assert_out "ModernUI-Plugin installiert (/modern)"
+assert_out "ModernUI antwortet unter /modern"
+assert_out "Moderne UI     : http://10.120.5.42:8080/modern"
+assert_out "Klassische UI  : http://10.120.5.42:8080/dashboard"
 assert_out "Admin-Login    : admin"
 assert_oregex "Admin-Passwort : .{12,}"
 assert_out "Root-PW        : "
@@ -684,7 +718,9 @@ assert_fcontains "$HS/ct_200.create" "--description Kanboard"
 assert_fcontains "$HS/ct_200.create" "--password"
 assert_calls 1 "pveam download local debian-13-standard_13.2-1_amd64.tar.zst"
 assert_calls 1 "archive/refs/tags/v1.2.59.tar.gz"
+assert_calls 1 "archive/refs/heads/main.tar.gz"
 assert_calls 1 "http://10.120.5.42:8080/healthcheck.php"
+assert_calls 1 "http://127.0.0.1:8080/modern"
 assert_calls 1 "systemctl enable php8.2-fpm"
 assert_calls 1 "systemctl restart php8.2-fpm"
 assert_calls 1 "systemctl enable nginx"
@@ -697,6 +733,14 @@ assert_file "$APP_DIR/app/common.php"
 assert_file "$APP_DIR/vendor/autoload.php"
 assert_file "$APP_DIR/cli"
 assert_file "$APP_DIR/healthcheck.php"
+assert_file "$APP_DIR/plugins/ModernUI/Plugin.php"
+assert_fcontains "$APP_DIR/plugins/ModernUI/Plugin.php" "mock ModernUI plugin"
+assert_file "$APP_DIR/plugins/ModernUI/Controller/ModernController.php"
+assert_file "$APP_DIR/plugins/ModernUI/Controller/ModernApiController.php"
+assert_file "$APP_DIR/plugins/ModernUI/Assets/app.js"
+assert_fcontains "$APP_DIR/plugins/ModernUI/Assets/app.js" "mock ModernUI app.js"
+assert_file "$APP_DIR/plugins/ModernUI/Assets/app.css"
+assert_file "$APP_DIR/plugins/ModernUI/Assets/assets/font.woff2"
 if [[ -L "$APP_DIR/data" && "$(readlink "$APP_DIR/data")" == "$DATA_DIR" ]]; then
     pass "data/ ist Symlink auf persistentes Verzeichnis"
 else
@@ -716,6 +760,9 @@ assert_fcontains "$NGINX_SITE" "location ~ ^/(index|jsonrpc|healthcheck)\.php(/|
 assert_fcontains "$NGINX_SITE" "location ~ ^/(app|libs|vendor|data)/ { return 404; }"
 assert_fcontains "$NGINX_SITE" "client_max_body_size 32M;"
 assert_fcontains "$NGINX_SITE" "location ~ /\. { return 404; }"
+assert_fcontains "$NGINX_SITE" "location = / {"
+assert_fcontains "$NGINX_SITE" "return 302 /modern;"
+assert_fcontains "$NGINX_SITE" "location = /modern/ {"
 assert_file "$PHP_INI_FPM"
 assert_fcontains "$PHP_INI_FPM" "date.timezone = Europe/Berlin"
 assert_fcontains "$PHP_INI_FPM" "upload_max_filesize = 32M"
@@ -732,6 +779,7 @@ assert_fcontains "$META_FILE" "KANBOARD_VERSION=v1.2.59"
 assert_fcontains "$META_FILE" "KANBOARD_PORT=8080"
 assert_fcontains "$META_FILE" "KANBOARD_PHP_SERVICE=php8.2-fpm"
 assert_fcontains "$META_FILE" "KANBOARD_DATA_DIR=$DATA_DIR"
+assert_fcontains "$META_FILE" "KANBOARD_MODERN_UI=1"
 [[ -f "$CRON_SVC" && -f "$CRON_TIMER" ]] && pass "systemd-Timer-Dateien vorhanden" || fail "systemd-Timer-Dateien fehlen"
 dump_fail
 
@@ -852,6 +900,8 @@ ec=$(run_installer --non-interactive --id 215 --port 8099 --admin-password Initi
 assert_fcontains "$META_FILE" "KANBOARD_PORT=8099"
 mkdir -p "$APP_DIR/plugins/myplugin"
 echo "<?php // custom" > "$APP_DIR/plugins/myplugin/plugin.php"
+echo "// stale" > "$APP_DIR/plugins/ModernUI/stale.txt"
+echo "// old modern" > "$APP_DIR/plugins/ModernUI/Assets/app.js"
 echo "// marker-config" >> "$DATA_DIR/config.php"
 echo "db-marker" > "$DATA_DIR/db.sqlite"
 : > "$HS/calls.log"
@@ -859,18 +909,25 @@ ec=$(run_installer --update); assert_exit 0 "$ec"
 assert_out "Update abgeschlossen"
 assert_out "Kanboard v1.2.59 ist bereit!"
 assert_out "http://10.120.5.42:8099/"
+assert_out "ModernUI-Plugin installiert (/modern)"
 assert_out "Admin-Passwort : unverändert"
 assert_no_out "Admin-Passwort : InitialPass123"
 assert_no_calls "pct create"
 assert_calls 1 "archive/refs/tags/v1.2.59.tar.gz"
+assert_calls 1 "archive/refs/heads/main.tar.gz"
 assert_calls 1 "php cli db:migrate"
 assert_no_calls "php admin-password-set"
 assert_file "$APP_DIR/plugins/myplugin/plugin.php"
 assert_fcontains "$APP_DIR/plugins/myplugin/plugin.php" "custom"
+assert_file "$APP_DIR/plugins/ModernUI/Plugin.php"
+assert_no_file "$APP_DIR/plugins/ModernUI/stale.txt"
+assert_fcontains "$APP_DIR/plugins/ModernUI/Assets/app.js" "mock ModernUI app.js"
+assert_fcontains "$NGINX_SITE" "return 302 /modern;"
 assert_fcontains "$DATA_DIR/config.php" "// marker-config"
 assert_fcontains "$DATA_DIR/db.sqlite" "db-marker"
 assert_fcontains "$NGINX_SITE" "listen 8099 default_server;"
 assert_fcontains "$META_FILE" "KANBOARD_PORT=8099"
+assert_fcontains "$META_FILE" "KANBOARD_MODERN_UI=1"
 
 t "Update mit Admin-Passwort-Reset"
 reset_state
@@ -898,6 +955,60 @@ assert_out "Kein Container mit Hostname 'kanboard' gefunden"
 ec=$(run_installer --update --id 299); assert_exit 1 "$ec"
 assert_out "Container 299 existiert nicht"
 
+t "ModernUI-Download scheitert → klassische Oberfläche ohne Redirect"
+reset_state
+touch "$HS/modern_fail"
+ec=$(run_installer --non-interactive); assert_exit 0 "$ec"
+assert_out "ModernUI-Plugin konnte nicht geladen werden"
+assert_no_out "ModernUI-Plugin installiert"
+assert_out "Kanboard v1.2.59 ist bereit!"
+assert_out "Klassische UI  : http://10.120.5.42:8080/dashboard"
+assert_no_out "Moderne UI     :"
+assert_no_file "$APP_DIR/plugins/ModernUI/Plugin.php"
+assert_no_fcontains "$NGINX_SITE" "return 302 /modern;"
+assert_no_fcontains "$NGINX_SITE" "location = /modern/ {"
+assert_no_fcontains "$NGINX_SITE" "MODERN_START"
+assert_fcontains "$META_FILE" "KANBOARD_MODERN_UI=0"
+assert_out "Service nginx ist aktiv"
+
+t "ModernUI-Tarball unvollständig → Warnung & klassische Oberfläche"
+reset_state
+touch "$HS/modern_incomplete"
+ec=$(run_installer --non-interactive); assert_exit 0 "$ec"
+assert_out "ModernUI-Plugin-Tarball unvollständig"
+assert_no_out "ModernUI-Plugin installiert"
+assert_no_file "$APP_DIR/plugins/ModernUI/Plugin.php"
+assert_no_fcontains "$NGINX_SITE" "return 302 /modern;"
+assert_fcontains "$META_FILE" "KANBOARD_MODERN_UI=0"
+
+t "ModernUI antwortet nicht (/modern) → Redirect wird deaktiviert"
+reset_state
+touch "$HS/modern_http_fail"
+ec=$(run_installer --non-interactive); assert_exit 0 "$ec"
+assert_out "ModernUI-Plugin installiert (/modern)"
+assert_out "ModernUI antwortet nicht – Root-Redirect wird deaktiviert"
+assert_file "$APP_DIR/plugins/ModernUI/Plugin.php"
+assert_no_fcontains "$NGINX_SITE" "return 302 /modern;"
+assert_no_fcontains "$NGINX_SITE" "MODERN_START"
+assert_fcontains "$META_FILE" "KANBOARD_MODERN_UI=0"
+assert_out "Kanboard v1.2.59 ist bereit!"
+assert_no_out "Moderne UI     :"
+assert_calls 1 "systemctl reload nginx"
+
+t "Update mit ModernUI-Download-Fehler → vorhandene Plugin-Version bleibt aktiv"
+reset_state
+ec=$(run_installer --non-interactive --id 218 --admin-password InitialPass123); assert_exit 0 "$ec"
+echo "// keep-me" > "$APP_DIR/plugins/ModernUI/Assets/app.js"
+touch "$HS/modern_fail"
+: > "$HS/calls.log"
+ec=$(run_installer --update --id 218); assert_exit 0 "$ec"
+assert_out "ModernUI: vorhandene Plugin-Version wird weiterverwendet"
+assert_file "$APP_DIR/plugins/ModernUI/Plugin.php"
+assert_fcontains "$APP_DIR/plugins/ModernUI/Assets/app.js" "keep-me"
+assert_fcontains "$NGINX_SITE" "return 302 /modern;"
+assert_fcontains "$META_FILE" "KANBOARD_MODERN_UI=1"
+assert_out "Moderne UI     : http://10.120.5.42:8080/modern"
+
 # ════════════════ F. Status ════════════════
 t "Status (laufend)"
 reset_state
@@ -907,6 +1018,7 @@ assert_out "Kanboard – Status (CT 200)"
 assert_out "Zustand   : running"
 assert_out "Version   : v1.2.59"
 assert_out "URL       : http://10.120.5.42:8080/"
+assert_out "ModernUI  : aktiv (http://10.120.5.42:8080/modern)"
 assert_out "nginx     : active"
 assert_out "PHP-FPM   : active (php8.2-fpm)"
 
