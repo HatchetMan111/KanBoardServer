@@ -1,8 +1,8 @@
-# 🗂️ KanboardServer
+# 🗂️ KanBoardServer
 
 One-Click-Installer für [Kanboard](https://github.com/kanboard/kanboard) (`kanboard/kanboard`, MIT-Lizenz): ein schlankes, selbstgehostetes Kanban-Board mit PHP, nginx und SQLite – als unprivilegierter LXC-Container auf Proxmox VE.
 
-Repo: `HatchetMan111/KanboardServer` · Installer v1.0.0 · Upstream-Release-Tarball `kanboard/kanboard` (enthält `vendor/`)
+Repo: `HatchetMan111/KanBoardServer` · Installer v1.0.0 · Upstream-Release-Tarball `kanboard/kanboard` (enthält `vendor/`)
 
 Kein Docker, kein Composer-Build: Der Installer lädt das offizielle GitHub-Release-Tarball, entpackt es nach `/var/www/kanboard` und richtet nginx + PHP-FPM ein. SQLite-Datenbank, Uploads und `config.php` liegen persistent unter `/var/lib/kanboard/data` und überleben Updates.
 
@@ -11,25 +11,25 @@ Kein Docker, kein Composer-Build: Der Installer lädt das offizielle GitHub-Rele
 Auf dem Proxmox-Host als root:
 
 ```bash
-bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/KanboardServer/main/install/kanboard.sh)"
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/KanBoardServer/main/install/kanboard.sh)"
 ```
 
 Mit Optionen (direkt hinter dem schließenden Anführungszeichen):
 
 ```bash
-bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/KanboardServer/main/install/kanboard.sh)" --id 215 --port 8080 --memory 1024
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/KanBoardServer/main/install/kanboard.sh)" --id 215 --port 8080 --memory 1024
 ```
 
 Der Installer fragt interaktiv nach ID, Hostname, CPU, RAM, Disk, Port, Unprivileged, optionaler statischer IP, Root-Passwort und Admin-Passwort (Defaults in eckigen Klammern). Komplett ohne Rückfragen:
 
 ```bash
-CTID=215 CPU=1 RAM=1024 DISK=4 bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/KanboardServer/main/install/kanboard.sh)" --non-interactive
+CTID=215 CPU=1 RAM=1024 DISK=4 bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/KanBoardServer/main/install/kanboard.sh)" --non-interactive
 ```
 
 ## Was das Script tut
 
 1. Prüft `pveam`-Templates (Debian 13, Fallback Debian 12) **passend zur Host-Architektur** (`amd64`/`arm64`) und lädt es in `local`.
-2. Wählt den Storage automatisch (Thin-Pool `lvmthin`/`zfs`/`btrfs` vor `dir`/`lvm`) oder nutzt `--storage`.
+2. Wählt den Storage automatisch: Thin-Pool (`lvmthin`/`zfs`/`btrfs`) bevorzugt, aber nur wenn dort mindestens `Disk + 1 GB` Puffer frei sind; sonst `dir`/`lvm`-Storage (z. B. `local`). Alternativ `--storage`.
 3. Ermittelt das aktuelle Upstream-Release über die GitHub-API (`kanboard/kanboard`, Fallback `v1.2.59`) – oder nutzt `--version`.
 4. Erstellt unprivilegierten LXC (`--unprivileged 1`, `nesting=1,keyctl=1`, `onboot=1`, `start=1`).
 5. Installiert im CT `nginx`, `php-fpm`/`php-cli` und die Kanboard-Extensions (`sqlite3`, `mbstring`, `xml`, `gd`, `opcache`, `curl`, `zip`) – ohne Composer, ohne Node.
@@ -64,7 +64,7 @@ Aktionen:
 Container:
   --id ID            CT-ID (Default: pvesh nextid / nächste freie)
   --hostname NAME    Hostname (Default: kanboard)
-  --storage NAME     Storage für rootfs (Default: automatisch, Thin-Pool bevorzugt)
+  --storage NAME     Storage für rootfs (Default: automatisch, Thin-Pool bevorzugt wenn genug frei)
   --disk GB          Disk-Größe (Default: 4)
   --cores N          vCPUs (Default: 1)
   --memory MB        RAM in MB (Default: 1024)
@@ -101,7 +101,7 @@ Steuerung:
 ## Update
 
 ```bash
-bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/KanboardServer/main/install/kanboard.sh)" --update
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/KanBoardServer/main/install/kanboard.sh)" --update
 ```
 
 - Erkennt den Container über Hostname `kanboard` (oder `--id`), startet ihn bei Bedarf, lädt das aktuelle Release und tauscht nur den Code unter `/var/www/kanboard` aus.
@@ -179,22 +179,20 @@ Der Harness mappt den Test-User per `unshare -rm` auf root und mockt `pct`, `pve
 
 ## Live-Verifikation
 
-## Live-Verifikation
-
 Getestet am **18.12.2026** auf **ProxSmartHome** (Proxmox VE 9.1.1):
 
 | Punkt | Ergebnis |
 |---|---|
-| Installation | `--non-interactive --id 124 --storage local --disk 4 --memory 1024 --cores 1 --port 8080 --admin-password KanbTest2026` auf Debian 13 (Trixie), PHP 8.4, Kanboard v1.2.59 |
+| Installation | One-Liner vom GitHub-Repo auf Debian 13 (Trixie), PHP 8.4, Kanboard v1.2.59 |
 | LXC | CT 124 `kanboard`, `10.120.1.37:8080`, unprivileged 1, nesting=1, keyctl=1, onboot=1, rootfs `local` 4 GB |
 | Dienste | `nginx` active, `php8.4-fpm` active, `kanboard-cron.timer` active (nächster Lauf 03:15 CET) |
 | Healthcheck | `GET /healthcheck.php` → `{"status":200,"message":"Database connection is OK"}` |
-| Login | `admin` / `KanbTest2026` → 302 auf Dashboard („My projects“, „Logout“); falsches Passwort → „Bad username or password“ |
+| Login | `admin` + generiertes Passwort → 302 auf Dashboard („My projects“, „Logout“); falsches Passwort → „Bad username or password“ |
 | Absicherung | `/data/config.php`, `/data/db.sqlite`, `/app/common.php`, `/vendor/autoload.php`, `/cli` → HTTP 404 |
 | Update | `--update --id 124`: v1.2.59 neu geladen/geprüft, Admin-Passwort unverändert, Port 8080 erhalten, Test-Plugin und `config.php`-Marker überlebt, `data -> /var/lib/kanboard/data` intakt |
 | Reboot | `pct reboot 124`: danach wieder `10.120.1.37`, Healthcheck 200, nginx/php8.4-fpm/Timer active, Zeitzone `Europe/Berlin`, `onboot: 1` |
 
-Hinweise zum Lauf: Der Test-Host war während der Installation stark ausgelastet (Load Average ~20–30); `apt-get install` im CT brauchte dadurch mehrere Minuten. Die erste GitHub-API-Abfrage lief in den 20-s-Timeout und der Installer nutzte den Fallback `v1.2.59` – danach wurde zusätzlich der Redirect-Fallback (`github.com/.../releases/latest` → `/releases/tag/...`, ohne API-Rate-Limit) ergänzt und im Harness getestet; beim Live-Update hat die API-Abfrage funktioniert. Der Test-Container CT 124 bleibt auf ProxSmartHome mit dem Test-Admin-Passwort `KanbTest2026` (und Root-Passwort `RootTest2026`) laufen – bitte für produktiven Einsatz ändern (`--update --admin-password …`).
+Hinweise zum Lauf: Der Test-Host war während der Installation stark ausgelastet (Load Average ~20–30); `apt-get install` im CT brauchte dadurch mehrere Minuten. Der Storage-Check erkennt, dass der Thin-Pool `local-lvm` bei 98 % Füllstand nicht genug Platz für 4 GB Disk + 1 GB Puffer hat, und wählt automatisch `local`. Die GitHub-API-Abfrage lief einmal in den 20-s-Timeout; seitdem greift zusätzlich ein Redirect-Fallback (`github.com/.../releases/latest` → `/releases/tag/...`, ohne API-Rate-Limit) und zuletzt die feste Fallback-Version `v1.2.59`. Zugangsdaten des Test-Containers werden hier nicht veröffentlicht; das Admin-Passwort wird beim Installieren generiert und einmal in der Zusammenfassung angezeigt.
 
 ## Lizenz
 

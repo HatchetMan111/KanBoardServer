@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 #  Kanboard – One-Click-Installer (Proxmox VE)
-#  https://github.com/HatchetMan111/KanboardServer
+#  https://github.com/HatchetMan111/KanBoardServer
 #
 #  Erstellt einen unprivilegierten LXC-Container (Debian 13/12) und installiert
 #  darin Kanboard (https://github.com/kanboard/kanboard, MIT-Lizenz): ein
@@ -12,7 +12,7 @@
 #  /var/lib/kanboard/data und überleben Updates.
 #
 #  Installation (auf dem Proxmox-Host als root):
-#    bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/KanboardServer/main/install/kanboard.sh)"
+#    bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/KanBoardServer/main/install/kanboard.sh)"
 #
 #  Mit Optionen (direkt hinter dem schließenden Anführungszeichen):
 #    ... " --id 215 --port 8080 --memory 1024
@@ -32,7 +32,7 @@ UPSTREAM_REPO="kanboard"
 REPO_URL="https://github.com/${UPSTREAM_OWNER}/${UPSTREAM_REPO}"
 VERSION_FALLBACK="v1.2.59"   # Fallback, wenn die GitHub-Release-Abfrage scheitert
 
-ONE_LINER='bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/KanboardServer/main/install/kanboard.sh)"'
+ONE_LINER='bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/KanBoardServer/main/install/kanboard.sh)"'
 
 # Container
 CT_ID="${CTID:-}"             # leer = automatisch (nächste freie ID)
@@ -391,29 +391,48 @@ host_arch() {
 # ── Storage & Template ──────────────────────────────────────────────────────
 select_storage() {
   CURRENT_STAGE="Storage-Auswahl"
+  local need_gb=$((CT_ROOTFS + 1))
+  local need_kb=$((need_gb * 1024 * 1024))   # Disk + 1 GB Puffer
+
   if [[ -n "$CT_STORAGE" ]]; then
-    pvesm status --content rootdir 2>/dev/null | awk 'NR>1 {print $1}' | grep -qx "$CT_STORAGE" || {
-      die "Storage '${CT_STORAGE}' existiert nicht oder unterstützt kein rootdir."
-    }
+    local line avail
+    line=$(pvesm status --content rootdir 2>/dev/null \
+      | awk -v s="$CT_STORAGE" 'NR>1 && $1 == s {print $1, $2, $3, $6}')
+    [[ -n "$line" ]] || die "Storage '${CT_STORAGE}' existiert nicht oder unterstützt kein rootdir."
+    avail=$(printf '%s\n' "$line" | awk '{print $4}')
+    if [[ "$avail" =~ ^[0-9]+$ ]] && ((avail < need_kb)); then
+      warn "Storage '${CT_STORAGE}' hat nur $((avail / 1024 / 1024)) GB frei (empfohlen: ${need_gb} GB für ${CT_ROOTFS} GB Disk + Puffer)."
+    fi
     return 0
   fi
 
-  local -a thin=() other=()
-  local name type
-  while read -r name type; do
-    [[ -n "$name" ]] || continue
+  local -a thin=() thin_small=() other=() other_small=()
+  local name type status avail
+  while read -r name type status _ _ avail; do
+    [[ -n "$name" && "$status" == "active" ]] || continue
+    [[ "$avail" =~ ^[0-9]+$ ]] || avail=0
     case "$type" in
-      lvmthin|zfspool|btrfs) thin+=("$name") ;;
-      dir|lvm)               other+=("$name") ;;
+      lvmthin|zfspool|btrfs)
+        if ((avail >= need_kb)); then thin+=("$name"); else thin_small+=("${name}:${avail}"); fi ;;
+      dir|lvm)
+        if ((avail >= need_kb)); then other+=("$name"); else other_small+=("${name}:${avail}"); fi ;;
     esac
-  done < <(pvesm status --content rootdir 2>/dev/null | awk 'NR>1 {print $1, $2}')
+  done < <(pvesm status --content rootdir 2>/dev/null | awk 'NR>1 {print $1, $2, $3, $4, $5, $6}')
 
   if ((${#thin[@]})); then
     CT_STORAGE="${thin[0]}"
     info "Storage automatisch gewählt: ${CT_STORAGE} (Thin-Pool)"
   elif ((${#other[@]})); then
     CT_STORAGE="${other[0]}"
-    warn "Kein Thin-Pool verfügbar – nutze '${CT_STORAGE}'. Prüfe den freien Platz!"
+    if ((${#thin_small[@]})); then
+      local ts="${thin_small[0]%%:*}" tavail="${thin_small[0]##*:}"
+      warn "Thin-Pool '${ts}' hat zu wenig freien Platz ($((tavail / 1024 / 1024)) GB < ${need_gb} GB) – nutze '${CT_STORAGE}'."
+    else
+      warn "Kein Thin-Pool verfügbar – nutze '${CT_STORAGE}'. Prüfe den freien Platz!"
+    fi
+  elif ((${#thin_small[@]})) || ((${#other_small[@]})); then
+    local first="${thin_small[0]:-${other_small[0]}}"
+    die "Kein Storage mit genug freiem Platz für ${CT_ROOTFS} GB Disk + 1 GB Puffer (Kandidat ${first%%:*} hat $(( ${first##*:} / 1024 / 1024 )) GB frei)."
   else
     die "Kein Storage mit rootdir-Unterstützung gefunden."
   fi

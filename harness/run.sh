@@ -273,8 +273,15 @@ HS="${HARNESS_STATE:?}"
 echo "pvesm $*" >> "$HS/calls.log"
 if [[ "$*" == *"rootdir"* ]]; then
     printf 'Name Type Status Total Used Available %%\n'
-    [[ -f "$HS/no_thin" ]] || echo "local-lvm lvmthin active 500G 100G 400G 20%"
-    echo "local dir active 100G 20G 80G 20%"
+    if [[ -f "$HS/no_thin" ]]; then
+        echo "local dir active 71126168 49016056 22000000 69.00%"
+    elif [[ -f "$HS/thin_full" ]]; then
+        echo "local-lvm lvmthin active 165195776 161891860 3303915 98.00%"
+        echo "local dir active 71126168 49016056 18451360 68.91%"
+    else
+        echo "local-lvm lvmthin active 500000000 100000000 400000000 20.00%"
+        echo "local dir active 100000000 20000000 80000000 20.00%"
+    fi
 fi
 exit 0
 EOF
@@ -776,7 +783,7 @@ ec=$(run_installer --non-interactive); assert_exit 0 "$ec"
 assert_out "Template: local:vztmpl/debian-13-standard_13.6-1_arm64.tar.zst"
 assert_calls 1 "pveam download local debian-13-standard_13.6-1_arm64.tar.zst"
 
-t "Storage explizit / kein Thin-Pool / unbekannter Storage"
+t "Storage explizit / kein Thin-Pool / Thin-Pool zu voll / unbekannter Storage"
 reset_state
 ec=$(run_installer --non-interactive --storage local); assert_exit 0 "$ec"
 assert_fcontains "$HS/ct_200.create" "--rootfs local:4"
@@ -784,6 +791,11 @@ reset_state
 touch "$HS/no_thin"
 ec=$(run_installer --non-interactive); assert_exit 0 "$ec"
 assert_out "Kein Thin-Pool verfügbar"
+assert_fcontains "$HS/ct_200.create" "--rootfs local:4"
+reset_state
+touch "$HS/thin_full"
+ec=$(run_installer --non-interactive); assert_exit 0 "$ec"
+assert_out "Thin-Pool 'local-lvm' hat zu wenig freien Platz"
 assert_fcontains "$HS/ct_200.create" "--rootfs local:4"
 reset_state
 ec=$(run_installer --non-interactive --storage gibtsnicht); assert_exit 1 "$ec"
