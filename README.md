@@ -173,26 +173,28 @@ shellcheck -S warning install/kanboard.sh
 bash harness/run.sh        # Mock-Harness, Exit 0 = alle Cases grün
 ```
 
-Der Harness mappt den Test-User per `unshare -rm` auf root und mockt `pct`, `pveam`, `pvesm`, `pvesh`, `qm`, `curl`, `systemctl`, `nginx`, `php`, `runuser`, `apt-get`, `ip`, `getent` u. a. Das echte Release-Tarball wird simuliert, aber Entpacken, Symlink `data/`, `config.php`, nginx-Konfig, PHP-INI und systemd-Units werden real im Mock-Root geprüft. Abgedeckt sind: Argument-/Wertevalidierung, Default-Installation, explizite Flags, `--opt=value`, Fallback-Version, ARM64-Template, Storage-Auswahl, Fehlerfälle (Download, nginx-Test, Healthcheck, DNS, IP), Update (Auto-Erkennung, Plugin-/config-/DB-Erhalt, Port-Erhalt, Passwort-Reset, gestoppter CT), Status, Uninstall und interaktive stdin-Installation.
+Der Harness mappt den Test-User per `unshare -rm` auf root und mockt `pct`, `pveam`, `pvesm`, `pvesh`, `qm`, `curl`, `systemctl`, `nginx`, `php`, `runuser`, `apt-get`, `ip`, `getent` u. a. Das echte Release-Tarball wird simuliert, aber Entpacken, Symlink `data/`, `config.php`, nginx-Konfig, PHP-INI und systemd-Units werden real im Mock-Root geprüft. Abgedeckt sind: Argument-/Wertevalidierung, Default-Installation, explizite Flags, `--opt=value`, `bash -c`-Muster (One-Liner mit angehängten Optionen, Option als `$0`), Fallback-Version, ARM64-Template, Storage-Auswahl inkl. zu vollem Thin-Pool, Fehlerfälle (Download, nginx-Test, Healthcheck, DNS, IP), Update (Auto-Erkennung, Plugin-/config-/DB-Erhalt, Port-Erhalt, Passwort-Reset, gestoppter CT), Status, Uninstall und interaktive stdin-Installation (239 Cases/Assertions).
 
 **Live-Test:** siehe Abschnitt „Live-Verifikation“ unten.
 
 ## Live-Verifikation
 
-Getestet am **18.12.2026** auf **ProxSmartHome** (Proxmox VE 9.1.1):
+Getestet am **18.12.2026** auf **ProxSmartHome** (Proxmox VE 9.1.1) mit dem **veröffentlichten One-Liner** aus diesem Repo (Raw-URL, Installer v1.0.1):
 
 | Punkt | Ergebnis |
 |---|---|
-| Installation | One-Liner vom GitHub-Repo auf Debian 13 (Trixie), PHP 8.4, Kanboard v1.2.59 |
-| LXC | CT 124 `kanboard`, `10.120.1.37:8080`, unprivileged 1, nesting=1, keyctl=1, onboot=1, rootfs `local` 4 GB |
-| Dienste | `nginx` active, `php8.4-fpm` active, `kanboard-cron.timer` active (nächster Lauf 03:15 CET) |
+| Installation | Interaktiver One-Liner (Antworten per stdin): CT 124, Hostname `kanboard`, Defaults 1 vCPU / 1024 MB / 4 GB / Port 8080 / unprivileged / DHCP, Passwörter generieren → Debian 13 (Trixie), PHP 8.4, Kanboard v1.2.59 |
+| Storage-Auto | `local-lvm` war zu 98 % voll (3 GB frei): `Thin-Pool 'local-lvm' hat zu wenig freien Platz (3 GB < 5 GB) – nutze 'local'` → CT automatisch auf `local` |
+| LXC | CT 124 `kanboard`, `10.120.1.221:8080`, unprivileged 1, nesting=1, keyctl=1, onboot=1, rootfs `local` 4 GB |
+| Dienste | `nginx` active, `php8.4-fpm` active, `kanboard-cron.timer` active (nächster Lauf 03:15 CET), Zeitzone `Europe/Berlin` |
 | Healthcheck | `GET /healthcheck.php` → `{"status":200,"message":"Database connection is OK"}` |
-| Login | `admin` + generiertes Passwort → 302 auf Dashboard („My projects“, „Logout“); falsches Passwort → „Bad username or password“ |
+| Login | `admin` + generiertes Passwort → 302 auf `/dashboard` („My projects“, „Logout“); falsches Passwort → „Bad username or password“ |
 | Absicherung | `/data/config.php`, `/data/db.sqlite`, `/app/common.php`, `/vendor/autoload.php`, `/cli` → HTTP 404 |
-| Update | `--update --id 124`: v1.2.59 neu geladen/geprüft, Admin-Passwort unverändert, Port 8080 erhalten, Test-Plugin und `config.php`-Marker überlebt, `data -> /var/lib/kanboard/data` intakt |
-| Reboot | `pct reboot 124`: danach wieder `10.120.1.37`, Healthcheck 200, nginx/php8.4-fpm/Timer active, Zeitzone `Europe/Berlin`, `onboot: 1` |
+| Update | One-Liner `... --update` (Raw-URL): Container per Hostname erkannt, v1.2.59 neu geladen/geprüft, Admin-Passwort unverändert, Port 8080 erhalten, `php cli db:migrate` ok, `data -> /var/lib/kanboard/data` intakt |
+| Status | One-Liner `... --status --id 124`: `running`, Version v1.2.59, URL, `nginx active`, `PHP-FPM active (php8.4-fpm)` |
+| Reboot | `pct reboot 124`: danach wieder `10.120.1.221`, Healthcheck 200, nginx/php8.4-fpm/Timer active, Zeitzone `Europe/Berlin`, `onboot: 1` |
 
-Hinweise zum Lauf: Der Test-Host war während der Installation stark ausgelastet (Load Average ~20–30); `apt-get install` im CT brauchte dadurch mehrere Minuten. Der Storage-Check erkennt, dass der Thin-Pool `local-lvm` bei 98 % Füllstand nicht genug Platz für 4 GB Disk + 1 GB Puffer hat, und wählt automatisch `local`. Die GitHub-API-Abfrage lief einmal in den 20-s-Timeout; seitdem greift zusätzlich ein Redirect-Fallback (`github.com/.../releases/latest` → `/releases/tag/...`, ohne API-Rate-Limit) und zuletzt die feste Fallback-Version `v1.2.59`. Zugangsdaten des Test-Containers werden hier nicht veröffentlicht; das Admin-Passwort wird beim Installieren generiert und einmal in der Zusammenfassung angezeigt.
+Hinweise zum Lauf: Der Test-Host war während der Installation stark ausgelastet (Load Average ~20–30); `apt-get install` im CT brauchte dadurch mehrere Minuten. Die GitHub-API-Abfrage lief einmal in den 20-s-Timeout; seitdem greift zusätzlich ein Redirect-Fallback (`github.com/.../releases/latest` → `/releases/tag/...`, ohne API-Rate-Limit) und zuletzt die feste Fallback-Version `v1.2.59`. `raw.githubusercontent.com` cached bis zu 300 s (`cache-control: max-age=300`) – nach einem Push kann es daher einige Minuten dauern, bis der One-Liner die neue Version zieht (jsDelivr ist sofort aktuell). Zugangsdaten des Test-Containers werden hier nicht veröffentlicht; das Admin-Passwort wird beim Installieren generiert und einmal in der Zusammenfassung angezeigt.
 
 ## Lizenz
 
